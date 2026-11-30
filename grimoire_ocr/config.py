@@ -47,7 +47,7 @@ def load_repo_config(root: Path) -> RepoConfig:
             raise ConfigError(f"prompt file for '{name}' not found: {p}")
         prompts[str(name)] = p
     default = doc.get("default_prompt")
-    if default not in prompts:
+    if not isinstance(default, str) or default not in prompts:
         raise ConfigError(
             f"default_prompt {default!r} is not one of the prompts: {', '.join(prompts)}"
         )
@@ -60,7 +60,10 @@ def resolve_prompt(cfg: RepoConfig, name: str) -> tuple[str, str]:
         raise ConfigError(
             f"unknown prompt {chosen!r}; available prompts: {', '.join(cfg.prompts)}"
         )
-    return chosen, cfg.prompts[chosen].read_text(encoding="utf-8")
+    try:
+        return chosen, cfg.prompts[chosen].read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigError(f"cannot read prompt file for {chosen!r}: {e}") from e
 
 
 def prompt_sha256(system_prompt: str) -> str:

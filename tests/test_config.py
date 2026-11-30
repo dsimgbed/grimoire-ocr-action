@@ -41,15 +41,31 @@ def test_config_default_not_in_prompts(tmp_path):
         load_repo_config(root)
 
 
-def test_config_empty_model_and_bad_shapes(tmp_path):
-    for yml in [
-        "model: ''\ndefault_prompt: strict\nprompts:\n  strict: .grimoire/prompts/strict.md\n",
-        "- a\n- b\n",
-        "model: m\ndefault_prompt: strict\nprompts: [x]\n",
-        "model: m\ndefault_prompt: strict\nprompts:\n  strict: .grimoire/prompts/missing.md\n",
-    ]:
-        with pytest.raises(ConfigError):
-            load_repo_config(make_repo(tmp_path / str(abs(hash(yml))), yml))
+BAD_YML = [
+    "model: ''\ndefault_prompt: strict\nprompts:\n  strict: .grimoire/prompts/strict.md\n",
+    "model: [m]\ndefault_prompt: strict\nprompts:\n  strict: .grimoire/prompts/strict.md\n",
+    "- a\n- b\n",
+    "model: m\ndefault_prompt: strict\nprompts: [x]\n",
+    "model: m\ndefault_prompt: strict\nprompts:\n  strict: .grimoire/prompts/missing.md\n",
+    "model: m\ndefault_prompt: [strict]\nprompts:\n  strict: .grimoire/prompts/strict.md\n",
+    "model: m\ndefault_prompt: {a: b}\nprompts:\n  strict: .grimoire/prompts/strict.md\n",
+]
+
+
+@pytest.mark.parametrize("yml", BAD_YML, ids=range(len(BAD_YML)))
+def test_config_bad_shapes_raise_config_error(tmp_path, yml):
+    with pytest.raises(ConfigError):
+        load_repo_config(make_repo(tmp_path, yml))
+
+
+def test_resolve_prompt_unreadable_file(tmp_path):
+    cfg = load_repo_config(make_repo(tmp_path))
+    cfg.prompts["strict"].write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(ConfigError):
+        resolve_prompt(cfg, "strict")
+    cfg.prompts["strict"].unlink()
+    with pytest.raises(ConfigError):
+        resolve_prompt(cfg, "strict")
 
 
 def test_resolve_default_and_unknown(tmp_path):

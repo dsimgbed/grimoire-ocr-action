@@ -27,34 +27,43 @@ class OcrCache:
     pages: list[PageEntry]
 
 
+def _is_box(b: object) -> bool:
+    return b is None or (
+        isinstance(b, list) and len(b) == 4 and all(type(v) is int for v in b)
+    )
+
+
 def load_cache(path: Path) -> OcrCache | None:
     try:
         d = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(d, dict) or d.get("schema") != CACHE_SCHEMA:
             return None
-        pages = [
-            PageEntry(
-                image_sha256=p["image_sha256"],
-                lines=[
-                    OcrLine(
-                        text=ln["text"],
-                        box_2d=tuple(ln["box_2d"]) if ln.get("box_2d") is not None else None,
-                    )
-                    for ln in p["lines"]
-                ],
-            )
-            for p in d["pages"]
-        ]
+        for k in ("info_sha256", "output_pdf_sha256", "model", "prompt", "prompt_sha256"):
+            if not isinstance(d[k], str):
+                return None
+        if type(d["dpi"]) is not int or not isinstance(d["pages"], list):
+            return None
+        pages = []
+        for p in d["pages"]:
+            if not isinstance(p["image_sha256"], str) or not isinstance(p["lines"], list):
+                return None
+            lines = []
+            for ln in p["lines"]:
+                if not isinstance(ln["text"], str) or not _is_box(ln.get("box_2d")):
+                    return None
+                box = ln.get("box_2d")
+                lines.append(OcrLine(text=ln["text"], box_2d=tuple(box) if box is not None else None))
+            pages.append(PageEntry(image_sha256=p["image_sha256"], lines=lines))
         return OcrCache(
             info_sha256=d["info_sha256"],
             output_pdf_sha256=d["output_pdf_sha256"],
             model=d["model"],
             prompt=d["prompt"],
             prompt_sha256=d["prompt_sha256"],
-            dpi=int(d["dpi"]),
+            dpi=d["dpi"],
             pages=pages,
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
