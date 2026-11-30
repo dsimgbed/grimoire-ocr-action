@@ -22,7 +22,8 @@ runs:
     - shell: bash
       run: pip install -r "${{ github.action_path }}/requirements.txt"
     - shell: bash
-      run: python -m grimoire_ocr --root "${{ inputs.root }}"
+      run: python -m grimoire_ocr --root "$GRIMOIRE_ROOT"
       env:
+        GRIMOIRE_ROOT: ${{ inputs.root }}
         PYTHONPATH: ${{ github.action_path }}
         GEMINI_API_KEY: ${{ inputs.gemini_api_key }}

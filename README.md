@@ -43,6 +43,8 @@ prompts:
   clean:  .grimoire/prompts/clean.md
 ```
 
+The job needs `permissions: contents: write` to push, and the action's `setup-python` step changes the job's default `python` for later steps.
+
 Inputs: `gemini_api_key` (required), `root` (default `.`), `python-version` (default `3.12`).
 
 ## The `.grimoire.json` info file

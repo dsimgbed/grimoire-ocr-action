@@ -39,6 +39,9 @@ def _push(root: Path) -> bool:
         if r.returncode == 0:
             return True
         last = (r.stderr or r.stdout).strip()
+        if _git(root, "symbolic-ref", "-q", "HEAD", check=False).returncode != 0:
+            print("grimoire-ocr: push failed: not on a branch; run the workflow from a branch")
+            return False
         if attempt < PUSH_ATTEMPTS - 1:
             p = _git(
                 root, "-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}",
@@ -75,16 +78,20 @@ def run(
     done = [o for o in outcomes if not o.error and o.changed]
     failed = any(o.error for o in outcomes)
     if done:
-        paths = [str(p.relative_to(root.resolve()) if p.is_absolute() and p.is_relative_to(root.resolve()) else p)
-                 for o in done for p in o.changed]
-        _git(root, "add", "--", *paths)
-        if _git(root, "diff", "--cached", "--quiet", check=False).returncode != 0:
-            _git(
-                root, "-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}",
-                "commit", "-q", "-m", _commit_message(done),
-            )
-            if push and not _push(root):
-                return 1
+        base = root.resolve()
+        paths = [str(p.resolve().relative_to(base)) for o in done for p in o.changed]
+        try:
+            _git(root, "add", "--", *paths)
+            if _git(root, "diff", "--cached", "--quiet", check=False).returncode != 0:
+                _git(
+                    root, "-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}",
+                    "commit", "-q", "-m", _commit_message(done),
+                )
+                if push and not _push(root):
+                    return 1
+        except subprocess.CalledProcessError as e:
+            print(f"grimoire-ocr: git {e.cmd[1]} failed: {(e.stderr or e.stdout or '').strip()}")
+            return 1
     return 1 if failed else 0
 
 

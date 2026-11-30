@@ -106,3 +106,29 @@ def test_config_error_returns_1(tmp_path, make_notebook, stub_factory, capsys):
     init_repo(tmp_path)
     assert run(tmp_path, stub_factory, push=False) == 1
     assert "config" in capsys.readouterr().out
+
+
+def test_relative_root(consumer_root, make_notebook, stub_factory, monkeypatch):
+    make_notebook(consumer_root, "s/a", pages=["A"])
+    init_repo(consumer_root)
+    before = count(consumer_root)
+    monkeypatch.chdir(consumer_root.parent)
+    assert run(Path(consumer_root.name), stub_factory, push=False) == 0
+    assert count(consumer_root) == before + 1
+
+
+def test_git_failure_reported(consumer_root, make_notebook, stub_factory, capsys):
+    make_notebook(consumer_root, "s/a", pages=["A"])  # no git repo here
+    assert run(consumer_root, stub_factory, push=False) == 1
+    assert "grimoire-ocr: git" in capsys.readouterr().out
+
+
+def test_detached_head_push_message(consumer_root, make_notebook, stub_factory, capsys, tmp_path_factory):
+    remote = tmp_path_factory.mktemp("remote")
+    git(remote, "init", "-q", "--bare", "-b", "main")
+    make_notebook(consumer_root, "s/a", pages=["A"])
+    init_repo(consumer_root)
+    git(consumer_root, "remote", "add", "origin", str(remote))
+    git(consumer_root, "checkout", "-q", "--detach")
+    assert run(consumer_root, stub_factory, push=True) == 1
+    assert "not on a branch" in capsys.readouterr().out
