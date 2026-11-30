@@ -1,0 +1,6 @@
+# .grimoire/ocr.yml
+model: gemini-2.5-flash           # any Gemini model id that accepts images
+default_prompt: strict
+prompts:
+  strict: .grimoire/prompts/strict.md
+  clean:  .grimoire/prompts/clean.md

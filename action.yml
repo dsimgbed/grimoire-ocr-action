@@ -1,0 +1,28 @@
+name: Grimoire OCR
+description: OCR notebooks sent from Grimoire with Gemini, embed a text layer, write Markdown and commit the result back.
+author: dsimgbed
+inputs:
+  gemini_api_key:
+    description: Gemini API key (store it as a repository secret).
+    required: true
+  root:
+    description: Repository directory to scan for *.grimoire.json files.
+    required: false
+    default: "."
+  python-version:
+    description: Python version used to run the action.
+    required: false
+    default: "3.12"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - shell: bash
+      run: pip install -r "${{ github.action_path }}/requirements.txt"
+    - shell: bash
+      run: python -m grimoire_ocr --root "${{ inputs.root }}"
+      env:
+        PYTHONPATH: ${{ github.action_path }}
+        GEMINI_API_KEY: ${{ inputs.gemini_api_key }}

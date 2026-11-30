@@ -1,0 +1,15 @@
+# .github/workflows/grimoire-ocr.yml
+on:
+  push:
+    paths: ["**/*.grimoire.json"]
+  workflow_dispatch:
+concurrency: { group: grimoire-ocr, cancel-in-progress: false }
+jobs:
+  ocr:
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dsimgbed/grimoire-ocr-action@v1
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
