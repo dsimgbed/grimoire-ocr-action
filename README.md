@@ -60,7 +60,8 @@ Inputs: `gemini_api_key` (required), `root` (default `.`), `python-version` (def
 }
 ```
 
-`schema` must be `1`. `ocr: false` makes the Action skip the notebook. `prompt` names an entry in
+`schema` must be `1`. `ocr: false` makes the Action skip the notebook. A send with `ocr: false` leaves any
+earlier `<path>.md` and `<path>.ocr.json` untouched; they still describe the previously OCRed version. `prompt` names an entry in
 `.grimoire/ocr.yml`; if empty, `default_prompt` is used. An unknown prompt name is an error for
 that notebook.
 
@@ -90,7 +91,12 @@ rebuilt from all pages.
 - A notebook whose info file and outputs are already up to date is skipped.
 
 If one notebook fails (for example a missing prompt or a Gemini error), the others are still
-committed and the run fails at the end.
+committed and the run fails at the end. Each Gemini page call is retried up to 3 times on rate limits, server errors and
+dropped connections.
+
+Before looking for work the Action moves the checkout to the branch tip (so a queued run sees
+what an earlier run pushed). If another run pushed outputs for the same notebook meanwhile, it
+redoes its work on the new tip, up to 3 rounds.
 
 ## Versioning
 

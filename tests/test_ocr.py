@@ -84,3 +84,69 @@ def test_render_hash_stable(tmp_path):
     assert len(r1) == 1 and r1[0].png[:4] == b"\x89PNG"
     assert r1[0].sha256 == r2[0].sha256
     assert render_pages(b)[0].sha256 != r1[0].sha256
+
+
+# --- Gemini transient error retries -------------------------------------------------------
+
+import pytest  # noqa: E402
+from google.genai import errors as genai_errors  # noqa: E402
+
+from grimoire_ocr.ocr import gemini_transcriber  # noqa: E402
+
+
+class _Resp:
+    text = '[{"box_2d": [10, 20, 30, 400], "text": "ok"}]'
+
+
+class _FakeClient:
+    def __init__(self, failures):
+        self.failures = list(failures)
+        self.calls = 0
+        self.models = self
+
+    def generate_content(self, **kwargs):
+        self.calls += 1
+        if self.failures:
+            raise self.failures.pop(0)
+        return _Resp()
+
+
+def _api(code: int) -> genai_errors.APIError:
+    return genai_errors.APIError(code, {"error": {"message": "x", "status": "S"}})
+
+
+def test_gemini_retries_transient_then_succeeds():
+    client = _FakeClient([_api(429), ConnectionError("reset")])
+    slept: list[float] = []
+    t = gemini_transcriber("k", "m", "p", client=client, sleep=slept.append)
+    assert t(b"png", "image/png", 1, 1).raw_text == "ok"
+    assert client.calls == 3
+    assert slept == [2, 6]
+
+
+@pytest.mark.parametrize("code", [500, 503])
+def test_gemini_retries_server_errors(code):
+    client = _FakeClient([_api(code)])
+    slept: list[float] = []
+    t = gemini_transcriber("k", "m", "p", client=client, sleep=slept.append)
+    assert t(b"png", "image/png", 1, 1).raw_text == "ok"
+    assert slept == [2]
+
+
+def test_gemini_gives_up_after_three_attempts():
+    client = _FakeClient([_api(503), _api(503), _api(503), _api(503)])
+    slept: list[float] = []
+    t = gemini_transcriber("k", "m", "p", client=client, sleep=slept.append)
+    with pytest.raises(genai_errors.APIError):
+        t(b"png", "image/png", 1, 1)
+    assert client.calls == 3
+    assert slept == [2, 6]
+
+
+def test_gemini_does_not_retry_permanent_errors():
+    client = _FakeClient([_api(400)])
+    slept: list[float] = []
+    t = gemini_transcriber("k", "m", "p", client=client, sleep=slept.append)
+    with pytest.raises(genai_errors.APIError):
+        t(b"png", "image/png", 1, 1)
+    assert client.calls == 1 and slept == []

@@ -127,27 +127,69 @@ def parse_ocr_response(raw_json: str) -> OcrPageResult:
 
 
 
-def gemini_transcriber(api_key: str, model: str, system_prompt: str) -> PageTranscriber:
-    from google import genai
+RETRY_DELAYS: tuple[float, ...] = (2.0, 6.0)  # waits between the 3 attempts per page
+_TRANSIENT_HTTP = {429, 500, 503}
+
+
+def _is_transient(exc: BaseException) -> bool:
+    """Rate limits, server hiccups and dropped connections are worth another try."""
+    try:
+        from google.genai import errors as genai_errors
+    except ImportError:  # pragma: no cover - google-genai is a hard requirement
+        genai_errors = None
+    if genai_errors is not None and isinstance(exc, genai_errors.APIError):
+        return exc.code in _TRANSIENT_HTTP
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return True
+    # google-genai's transport (httpx / httpx2) raises TransportError subclasses for
+    # connect/read failures and timeouts; match by name so we need not import it.
+    return any(
+        c.__name__ == "TransportError" and c.__module__.split(".")[0] in ("httpx", "httpx2")
+        for c in type(exc).__mro__
+    )
+
+
+def gemini_transcriber(
+    api_key: str,
+    model: str,
+    system_prompt: str,
+    *,
+    client: Any = None,
+    sleep: Callable[[float], None] | None = None,
+) -> PageTranscriber:
+    import time
+
     from google.genai import types
 
-    client = genai.Client(api_key=api_key)
+    if client is None:
+        from google import genai
+
+        client = genai.Client(api_key=api_key)
+    wait = time.sleep if sleep is None else sleep
 
     def _transcribe_page(img_bytes: bytes, mime_type: str, page_num: int, total_pages: int) -> OcrPageResult:
         prompt = USER_PROMPT_TEMPLATE.format(page_num=page_num, total_pages=total_pages)
-        response = client.models.generate_content(
-            model=model,
-            contents=[
-                types.Part.from_bytes(data=img_bytes, mime_type=mime_type),
-                prompt,
-            ],
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=0.0,
-                response_mime_type="application/json",
-                response_schema=_OCR_JSON_SCHEMA,
-            ),
-        )
+        delays = list(RETRY_DELAYS)
+        while True:
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=[
+                        types.Part.from_bytes(data=img_bytes, mime_type=mime_type),
+                        prompt,
+                    ],
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        temperature=0.0,
+                        response_mime_type="application/json",
+                        response_schema=_OCR_JSON_SCHEMA,
+                    ),
+                )
+                break
+            except Exception as e:
+                if not delays or not _is_transient(e):
+                    raise
+                wait(delays.pop(0))
         return parse_ocr_response(response.text or "")
 
     return _transcribe_page
