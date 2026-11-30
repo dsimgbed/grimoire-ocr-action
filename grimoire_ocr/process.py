@@ -69,9 +69,9 @@ def _scalar(v: object) -> str:
         return "true" if v else "false"
     if isinstance(v, int):
         return str(v)
-    s = "" if v is None else str(v)
-    if s == "" or s != s.strip() or any(c in s for c in ':"#\n'):
-        return json.dumps(s, ensure_ascii=False)
+    s = json.dumps("" if v is None else str(v), ensure_ascii=False)
+    for ch in ("\u2028", "\u2029", "\u0085"):
+        s = s.replace(ch, f"\\u{ord(ch):04x}")
     return s
 
 
@@ -129,6 +129,13 @@ def process_notebook(
         cache = load_cache(cache_path)
         plan = plan_pages(cache, [r.sha256 for r in rendered], cfg.model, psha)
 
+        pdf_bytes = pdf_path.read_bytes()
+        already_ours = cache is not None and _sha(pdf_bytes) == cache.output_pdf_sha256
+        if already_ours and any(h is None for h in plan):
+            raise RuntimeError(
+                "PDF already carries a text layer; re-send the notebook from Grimoire to re-OCR it"
+            )
+
         transcribe: PageTranscriber | None = None
         results: list[OcrPageResult] = []
         entries: list[PageEntry] = []
@@ -147,8 +154,8 @@ def process_notebook(
                 results.append(res)
                 entries.append(PageEntry(image_sha256=rp.sha256, lines=list(res.lines)))
 
-        pdf_bytes = pdf_path.read_bytes()
-        if cache is not None and _sha(pdf_bytes) == cache.output_pdf_sha256:
+        if already_ours:
+            assert cache is not None
             out_pdf_sha = cache.output_pdf_sha256  # already carries our layer
             write_pdf = False
         else:

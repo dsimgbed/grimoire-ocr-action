@@ -89,6 +89,7 @@ def test_prompt_change_forces_full(consumer_root, make_notebook, stub):
     run(consumer_root, info, stub)
     stub.calls.clear()
     (consumer_root / ".grimoire" / "strict.md").write_text("DIFFERENT")
+    make_notebook(consumer_root)  # re-send: fresh PDF without our layer
     run(consumer_root, info, stub)
     assert stub.pages_called == [1, 2, 3]
 
@@ -99,6 +100,7 @@ def test_model_change_forces_full(consumer_root, make_notebook, stub):
     stub.calls.clear()
     yml = consumer_root / ".grimoire" / "ocr.yml"
     yml.write_text(yml.read_text().replace("stub-model", "other-model"))
+    make_notebook(consumer_root)  # re-send: fresh PDF without our layer
     run(consumer_root, info, stub)
     assert stub.pages_called == [1, 2, 3]
     assert {c[0] for c in stub.calls} == {"other-model"}
@@ -193,3 +195,41 @@ def test_now_used_for_transcribed_at(consumer_root, make_notebook, stub):
     info = make_notebook(consumer_root)
     run(consumer_root, info, stub, now=datetime(2026, 5, 6, 7, 8, 9, tzinfo=timezone.utc))
     assert 'transcribed_at: "2026-05-06T07:08:09Z"' in sibling_paths(info)[1].read_text()
+
+
+def test_stale_layer_guard(consumer_root, make_notebook, stub):
+    info = make_notebook(consumer_root)
+    run(consumer_root, info, stub)
+    stub.calls.clear()
+    (consumer_root / ".grimoire" / "strict.md").write_text("CHANGED PROMPT")
+    d = json.loads(info.read_text())
+    d["sent_at"] = "2026-12-02T00:00:00Z"
+    info.write_text(json.dumps(d))
+    files = sibling_paths(info)
+    before = [f.read_bytes() for f in files]
+    out = run(consumer_root, info, stub)
+    assert out.error == "PDF already carries a text layer; re-send the notebook from Grimoire to re-OCR it"
+    assert out.changed == [] and stub.calls == []
+    assert [f.read_bytes() for f in files] == before
+
+
+def test_front_matter_is_valid_yaml():
+    import yaml
+
+    names = ["[Draft] notes", "- a", "*x", "@x", "%x", "null", "12", 'a: b "c" #d',
+             "line\r\nbreak", "x y", "اردو نوٹس", "a b c\u0085d"]
+    for name in names:
+        md = render_markdown({"notebook": name}, "m", "p", [OcrPageResult([], "")], "2026-01-01T00:00:00Z")
+        fm = md.split("---\n")[1]
+        doc = yaml.safe_load(fm)
+        assert doc["notebook"] == name, name
+        assert doc["pages"] == 1
+
+
+def test_progress_output(consumer_root, make_notebook, stub, capsys):
+    info = make_notebook(consumer_root)
+    run(consumer_root, info, stub)
+    assert "page 1/3: OCR" in capsys.readouterr().out
+    make_notebook(consumer_root, sent_at="2026-12-01T10:00:00Z")
+    run(consumer_root, info, stub)
+    assert "page 1/3: cached" in capsys.readouterr().out
